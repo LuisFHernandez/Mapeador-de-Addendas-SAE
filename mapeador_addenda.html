@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapeador SAE - Versión Segura</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f0f2f5;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        h1 { color: #0056b3; }
+        
+        /* ESTILO DEL ÁREA DE CARGA - SIMPLIFICADO */
+        .upload-box {
+            border: 3px dashed #0056b3;
+            background-color: #eef6ff;
+            padding: 40px;
+            text-align: center;
+            margin: 20px 0;
+            border-radius: 8px;
+        }
+        
+        /* Botón grande y visible */
+        .btn-upload {
+            background-color: #0056b3;
+            color: white;
+            padding: 12px 24px;
+            font-size: 16px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        .btn-upload:hover { background-color: #004494; }
+
+        /* Input original visible por seguridad (opcionalmente se puede ocultar, pero así garantizamos que funcione) */
+        #fileInput {
+            margin-top: 15px;
+        }
+
+        /* TABLA DE RESULTADOS */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+            border: 1px solid #ddd;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th { background-color: #f8f9fa; font-weight: bold; }
+        
+        /* Badges */
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; display: inline-block; }
+        .bg-green { background-color: #d4edda; color: #155724; } /* Sistema */
+        .bg-blue { background-color: #cce5ff; color: #004085; } /* Cliente */
+        .bg-yellow { background-color: #fff3cd; color: #856404; } /* Producto */
+        .bg-red { background-color: #f8d7da; color: #721c24; } /* Revisar */
+
+        /* MODAL */
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); }
+        .modal-content { background-color: white; margin: 10% auto; padding: 20px; width: 60%; border-radius: 8px; }
+        .close-btn { float: right; font-size: 28px; cursor: pointer; color: #aaa; }
+        .close-btn:hover { color: black; }
+        .code-box { background: #333; color: #0f0; padding: 15px; font-family: monospace; overflow-x: auto; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Mapeador de Addendas SAE</h1>
+    <p>Sube tu archivo XML para analizar las variables <code>[...]</code>.</p>
+
+    <div class="upload-box" id="dropZone">
+        <h3>Paso 1: Selecciona el archivo</h3>
+        <p>Arrastra el archivo aquí o usa el botón:</p>
+        
+        <input type="file" id="fileInput" accept=".xml,.txt,.xslt">
+        
+        <p id="statusMsg" style="color: #666; margin-top: 10px; font-weight: bold;"></p>
+    </div>
+
+    <div id="resultSection" style="display:none;">
+        <hr>
+        <h3>Resultados del Análisis:</h3>
+        <button onclick="location.reload()" style="padding: 5px 10px; cursor:pointer;">🔄 Limpiar y subir otro</button>
+        <button onclick="window.print()" style="padding: 5px 10px; cursor:pointer;">🖨 Imprimir</button>
+        
+        <table id="mappingTable">
+            <thead>
+                <tr>
+                    <th>Etiqueta Detectada</th>
+                    <th>Ubicación</th>
+                    <th>Origen Sugerido</th>
+                    <th>Ayuda</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<div id="infoModal" class="modal">
+    <div class="modal-content">
+        <span class="close-btn" onclick="closeModal()">&times;</span>
+        <h2 id="modalTitle">Ayuda Técnica</h2>
+        <p id="modalDesc"></p>
+        <div id="modalCode" class="code-box" style="display:none;"></div>
+    </div>
+</div>
+
+<script>
+    // --- LÓGICA DEL PROGRAMA ---
+    
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const statusMsg = document.getElementById('statusMsg');
+    
+    // Diccionario de definiciones
+    const saeDictionary = {
+        "TIPOCAMBIO": { desc: "Tipo de Cambio", type: "bg-green" },
+        "SUBTOTAL": { desc: "Subtotal Documento", type: "bg-green" },
+        "TOTAL": { desc: "Total Documento", type: "bg-green" },
+        "FECHA": { desc: "Fecha Documento", type: "bg-green" },
+        "FOLIO": { desc: "Folio", type: "bg-green" },
+        "SERIE": { desc: "Serie", type: "bg-green" },
+        
+        "RECEPRFC": { desc: "RFC Cliente", type: "bg-blue" },
+        "RECEPNOMBRE": { desc: "Razón Social Cliente", type: "bg-blue" },
+        "RECEPCALLE": { desc: "Calle Cliente", type: "bg-blue" },
+        "RECEPNUMEXT": { desc: "Num. Ext. Cliente", type: "bg-blue" },
+        "RECEPNUMINT": { desc: "Num. Int. Cliente", type: "bg-blue" },
+        "RECEPCOL": { desc: "Colonia Cliente", type: "bg-blue" },
+        "RECEPCP": { desc: "C.P. Cliente", type: "bg-blue" },
+        "RECEPMUNICIPIO": { desc: "Municipio Cliente", type: "bg-blue" },
+        "RECEPESTADO": { desc: "Estado Cliente", type: "bg-blue" },
+        "RECEPLOCALIDAD": { desc: "Localidad Cliente", type: "bg-blue" },
+
+        "ENVIARANOMBRE": { desc: "Nombre Envío", type: "bg-blue" },
+        "ENVIARACALLE": { desc: "Calle Envío", type: "bg-blue" },
+        "ENVIARANUMEXT": { desc: "Num Ext Envío", type: "bg-blue" },
+        "ENVIARACOLONIA": { desc: "Colonia Envío", type: "bg-blue" },
+        "ENVIARAMUNICIPIO": { desc: "Municipio Envío", type: "bg-blue" },
+        "ENVIARAESTADO": { desc: "Estado Envío", type: "bg-blue" },
+        "ENVIARAPAIS": { desc: "País Envío", type: "bg-blue" },
+        "ENVIARAPOBLACION": { desc: "Población Envío", type: "bg-blue" },
+        
+        "CANTIDAD": { desc: "Cantidad Partida", type: "bg-yellow" },
+        "PRECIO": { desc: "Precio Unitario", type: "bg-yellow" },
+        "PRECIOUNITARIOSAT": { desc: "Precio Unitario SAT", type: "bg-yellow" },
+        "DESCRIPCION": { desc: "Descripción Producto", type: "bg-yellow" },
+        "CLAVE": { desc: "Clave Producto", type: "bg-yellow" },
+        "UNIDAD": { desc: "Unidad Medida", type: "bg-yellow" },
+
+        "NumExportadorConfiable": { desc: "Num. Exportador Confiable", type: "bg-red", help: "Crear Campo Libre en CLIENTES llamado 'NUM_EXP_CONF'.", sql: "SELECT * FROM PARAM_CAMPOS_LIBRES WHERE TABLA = 'CLIE01';" },
+        "Incoterm": { desc: "Incoterm", type: "bg-red", help: "Crear Campo Libre en FACTURAS (Encabezado) llamado 'INCOTERM'.", sql: "SELECT CAMPLIB1, CVE_DOC FROM FACTF01;" },
+        "CertificadoOrigen": { desc: "Certificado Origen (0/1)", type: "bg-red", help: "Campo Libre en FACTURAS. 1 = Sí, 0 = No." },
+        "NumCertificadoOrigen": { desc: "Folio Cert. Origen", type: "bg-red", help: "Campo Libre Texto en FACTURAS." },
+        "Marca": { desc: "Marca Producto", type: "bg-red", help: "Campo Libre en PARTIDAS (Movimientos)." },
+        "Modelo": { desc: "Modelo Producto", type: "bg-red", help: "Campo Libre en PARTIDAS." },
+        "Submodelo": { desc: "Submodelo", type: "bg-red", help: "Campo Libre en PARTIDAS." },
+        "NumeroSerie": { desc: "Número Serie", type: "bg-red", help: "Usar manejo de series nativo o Campo Libre." },
+        "FraccionArancelaria": { desc: "Fracción Arancelaria", type: "bg-yellow", help: "Catalogo Inventarios > Pestaña Fiscales." },
+        "UnidadAduana": { desc: "Unidad Aduana", type: "bg-yellow", help: "Catalogo Inventarios > Pestaña Fiscales." },
+        "NoIdentificacionp": { desc: "No. Identificación (SKU)", type: "bg-yellow" },
+        "NumRegIdTrib": { desc: "ID Tributario", type: "bg-blue", help: "Catálogo Clientes > Fiscales." }
+    };
+    
+    let currentRowData = [];
+
+    // --- EVENTOS DE ARCHIVO ---
+
+    // Arrastrar y soltar
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.background = '#dbeeff'; });
+    dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.style.background = '#eef6ff'; });
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.style.background = '#eef6ff';
+        if (e.dataTransfer.files.length) processFile(e.dataTransfer.files[0]);
+    });
+
+    // Selección manual
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files.length) processFile(fileInput.files[0]);
+    });
+
+    function processFile(file) {
+        statusMsg.innerText = "Leyendo archivo...";
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const xmlContent = e.target.result;
+                analyzeXML(xmlContent);
+                statusMsg.innerText = "¡Procesado correctamente!";
+                statusMsg.style.color = "green";
+            } catch (err) {
+                alert("Error al leer el XML: " + err.message);
+                statusMsg.innerText = "Error.";
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    function analyzeXML(xmlString) {
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(xmlString, "text/xml");
+        
+        // Verificar errores de XML
+        if (xmlDoc.querySelector("parsererror")) {
+            alert("El archivo no parece ser un XML válido.");
+            return;
+        }
+
+        const rows = [];
+        
+        // Función para recorrer nodos
+        function traverse(node) {
+            // Revisar atributos
+            if (node.attributes) {
+                for (let i = 0; i < node.attributes.length; i++) {
+                    const attr = node.attributes[i];
+                    findTags(attr.value, node.nodeName, attr.name, rows);
+                }
+            }
+            // Revisar hijos
+            if (node.childNodes) {
+                for (let i = 0; i < node.childNodes.length; i++) {
+                    const child = node.childNodes[i];
+                    if (child.nodeType === 1) traverse(child); // Elemento
+                    if (child.nodeType === 3) findTags(child.nodeValue, node.nodeName, "Texto", rows); // Texto
+                }
+            }
+        }
+
+        traverse(xmlDoc.documentElement);
+        renderTable(rows);
+    }
+
+    function findTags(text, nodeName, attrName, rows) {
+        if (!text) return;
+        // Busca patrones [ETIQUETA]
+        const regex = /\[([A-Z0-9_a-z]+)(?:\(.*?\))?\]/g;
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+            let tag = match[1];
+            let fullTag = match[0];
+            
+            // Buscar en diccionario (insensible a mayúsculas)
+            let def = null;
+            Object.keys(saeDictionary).forEach(key => {
+                if (key.toUpperCase() === tag.toUpperCase()) def = saeDictionary[key];
+            });
+
+            rows.push({
+                tag: fullTag,
+                node: nodeName,
+                attr: attrName,
+                desc: def ? def.desc : "Campo Desconocido / Libre",
+                type: def ? def.type : "bg-red",
+                help: def ? def.help : null,
+                sql: def ? def.sql : null
+            });
+        }
+    }
+
+    function renderTable(rows) {
+        currentRowData = rows;
+        const tbody = document.querySelector("#mappingTable tbody");
+        tbody.innerHTML = "";
+
+        if (rows.length === 0) {
+            tbody.innerHTML = "<tr><td colspan='4'>No se encontraron etiquetas [...] en el archivo.</td></tr>";
+        } else {
+            rows.forEach((row, index) => {
+                const tr = document.createElement("tr");
+                
+                let btn = "";
+                if (row.help || row.sql) {
+                    btn = `<button onclick="openModal(${index})" style="background:#555; color:white; border:none; padding:4px 8px; cursor:pointer; border-radius:4px;">🛠 Ver Ayuda</button>`;
+                } else if (row.type === "bg-red") {
+                    btn = `<small style="color:red">Requiere revisión manual</small>`;
+                } else {
+                    btn = `<span style="color:green; font-size:18px;">✔</span>`;
+                }
+
+                tr.innerHTML = `
+                    <td><strong>${row.tag}</strong></td>
+                    <td><small>Nodo: ${row.node}<br>Attr: ${row.attr}</small></td>
+                    <td><span class="badge ${row.type}">${row.desc}</span></td>
+                    <td>${btn}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        document.getElementById("resultSection").style.display = "block";
+    }
+
+    // --- MODAL ---
+    window.openModal = function(index) {
+        const data = currentRowData[index];
+        document.getElementById("modalTitle").innerText = "Ayuda: " + data.tag;
+        document.getElementById("modalDesc").innerText = data.help || "Sin detalles adicionales.";
+        const codeBox = document.getElementById("modalCode");
+        
+        if (data.sql) {
+            codeBox.style.display = "block";
+            codeBox.innerText = data.sql;
+        } else {
+            codeBox.style.display = "none";
+        }
+        document.getElementById("infoModal").style.display = "block";
+    };
+
+    window.closeModal = function() {
+        document.getElementById("infoModal").style.display = "none";
+    };
+    
+    // Cerrar clic fuera
+    window.onclick = function(e) {
+        if (e.target == document.getElementById("infoModal")) closeModal();
+    }
+</script>
+
+</body>
+</html>
